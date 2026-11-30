@@ -3,6 +3,7 @@ import { type DragEvent, type FormEvent, useEffect, useMemo, useRef, useState } 
 import {
   type AggregatedVoice,
   createJob,
+  type ExecutionMode,
   fetchVoices,
   type JobRecord,
   type PdfExtractionMode,
@@ -52,6 +53,7 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
   const [categoryPreset, setCategoryPreset] = useState<string>("books");
   const [customCategory, setCustomCategory] = useState("");
   const [selectedVoiceKey, setSelectedVoiceKey] = useState("");
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("dedicated");
   const [targetWorkerId, setTargetWorkerId] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
@@ -115,7 +117,10 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
     if (targetWorkerId && !eligibleWorkers.some((w) => w.id === targetWorkerId)) {
       setTargetWorkerId("");
     }
-  }, [eligibleWorkers, targetWorkerId]);
+    if (executionMode === "distributed" && eligibleWorkers.length < 1) {
+      setExecutionMode("dedicated");
+    }
+  }, [eligibleWorkers, targetWorkerId, executionMode]);
 
   if (!isOpen) {
     return null;
@@ -168,13 +173,15 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
         engine: selectedVoice.engine,
         voice_id: selectedVoice.voice_id,
         voice_hash: selectedVoice.voice_hash,
-        target_worker_id: targetWorkerId || null,
+        execution_mode: executionMode,
+        target_worker_id: executionMode === "dedicated" ? targetWorkerId || null : null,
         pdf_mode: isPdfSelected ? pdfMode : undefined,
       });
       setSelectedFile(null);
       setPdfMode("standard");
       setTitle("");
       setCustomCategory("");
+      setExecutionMode("dedicated");
       setTargetWorkerId("");
       onCreated(created);
       onClose();
@@ -334,8 +341,8 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
             </p>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+          <div className="space-y-4">
+            <label className="block space-y-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
               <span>Narrator Voice</span>
               <select
                 value={selectedVoiceKey}
@@ -359,22 +366,106 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
               </select>
             </label>
 
-            <label className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              <span>Dedicated Worker</span>
-              <select
-                value={targetWorkerId}
-                disabled={loadingCatalog || !selectedVoice}
-                onChange={(event) => setTargetWorkerId(event.target.value)}
-                className="w-full border border-sand-border bg-parchment px-3 py-2 text-sm font-normal normal-case tracking-normal text-ink focus:border-terracotta focus:outline-none disabled:opacity-60"
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Execution Mode
+              </legend>
+              <div
+                role="radiogroup"
+                aria-label="Execution Mode"
+                className="grid gap-3 sm:grid-cols-2"
               >
-                <option value="">Auto (First Idle)</option>
-                {eligibleWorkers.map((worker) => (
-                  <option key={worker.id} value={worker.id}>
-                    {worker.name} ({worker.device_type.toUpperCase()})
-                  </option>
-                ))}
-              </select>
-            </label>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={executionMode === "dedicated"}
+                  onClick={() => setExecutionMode("dedicated")}
+                  className={`border p-3 text-left transition ${
+                    executionMode === "dedicated"
+                      ? "border-terracotta bg-parchment shadow-editorial-sm"
+                      : "border-sand-border bg-parchment/60 hover:border-ink"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-ink">Dedicated (1 Worker)</span>
+                    <span
+                      className={`h-2.5 w-2.5 border ${
+                        executionMode === "dedicated"
+                          ? "border-terracotta bg-terracotta"
+                          : "border-sand-border bg-parchment"
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Assigns chunks sequentially to one specific worker or auto-picks first idle.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={executionMode === "distributed"}
+                  disabled={loadingCatalog || !selectedVoice || eligibleWorkers.length < 1}
+                  onClick={() => setExecutionMode("distributed")}
+                  className={`border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    executionMode === "distributed"
+                      ? "border-terracotta bg-parchment shadow-editorial-sm"
+                      : "border-sand-border bg-parchment/60 hover:border-ink"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-ink">
+                      Distributed (Multi-Worker)
+                    </span>
+                    <span
+                      className={`h-2.5 w-2.5 border ${
+                        executionMode === "distributed"
+                          ? "border-terracotta bg-terracotta"
+                          : "border-sand-border bg-parchment"
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-1 font-mono text-xs text-ink-muted">
+                    {eligibleWorkers.length} eligible online{" "}
+                    {eligibleWorkers.length === 1 ? "worker" : "workers"} matching voice hash
+                  </p>
+                </button>
+              </div>
+            </fieldset>
+
+            {executionMode === "dedicated" ? (
+              <label className="block space-y-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <span>Dedicated Worker</span>
+                <select
+                  value={targetWorkerId}
+                  disabled={loadingCatalog || !selectedVoice}
+                  onChange={(event) => setTargetWorkerId(event.target.value)}
+                  className="w-full border border-sand-border bg-parchment px-3 py-2 text-sm font-normal normal-case tracking-normal text-ink focus:border-terracotta focus:outline-none disabled:opacity-60"
+                >
+                  <option value="">Auto (First Idle)</option>
+                  {eligibleWorkers.map((worker) => (
+                    <option key={worker.id} value={worker.id}>
+                      {worker.name} ({worker.device_type.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              selectedVoice && (
+                <div className="border border-sand-border bg-parchment px-3 py-2.5 text-xs text-ink-muted">
+                  Chunks will dispatch concurrently across{" "}
+                  <span className="font-mono font-semibold text-ink">
+                    {eligibleWorkers.length}
+                  </span>{" "}
+                  eligible online {eligibleWorkers.length === 1 ? "worker" : "workers"} matching
+                  hash{" "}
+                  <span className="font-mono text-ink">
+                    {selectedVoice.voice_hash.slice(0, 12)}
+                  </span>
+                  .
+                </div>
+              )
+            )}
           </div>
 
           {formError && (

@@ -15,11 +15,17 @@ from sqlalchemy.orm import Session, selectinload
 from homeros_hub.db.models import Chapter, Chunk, Job, Worker
 from homeros_hub.ingestion.pdf_parser import VALID_PDF_MODES
 from homeros_hub.ingestion.router import IngestionError, detect_source_format, ingest_document
+from homeros_hub.orchestration.dispatcher import (
+    HybridDispatcher,
+    JobNotFoundError,
+    JobStateConflictError,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["jobs"])
 
 _SLUG_INVALID_RE = re.compile(r"[^a-z0-9]+")
 _FILENAME_INVALID_RE = re.compile(r"[^A-Za-z0-9._-]+")
+VALID_EXECUTION_MODES = frozenset({"dedicated", "distributed"})
 
 
 def _slugify(value: str, *, fallback: str = "item") -> str:
@@ -229,10 +235,12 @@ async def create_job(
     target_worker_id: Annotated[str | None, Form()] = None,
     pdf_mode: Annotated[str | None, Form()] = None,
 ) -> JobDetailRead:
-    if execution_mode != "dedicated":
+    resolved_execution_mode = execution_mode.strip().lower()
+    if resolved_execution_mode not in VALID_EXECUTION_MODES:
+        supported = ", ".join(sorted(VALID_EXECUTION_MODES))
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Only 'dedicated' execution_mode is supported in this milestone.",
+            detail=f"Unsupported execution_mode '{execution_mode}'. Supported modes: {supported}.",
         )
 
     if speed <= 0.0 or speed > 4.0:
@@ -281,7 +289,11 @@ async def create_job(
 
     session_factory = request.app.state.session_factory
     data_dir: Path = request.app.state.settings.data_dir.resolve()
-    normalized_target_worker_id = (target_worker_id or "").strip() or None
+    normalized_target_worker_id = (
+        ((target_worker_id or "").strip() or None)
+        if resolved_execution_mode == "dedicated"
+        else None
+    )
 
     job_id = str(uuid4())
     with session_factory() as session:
@@ -314,7 +326,7 @@ async def create_job(
             voice_name=voice_name,
             voice_hash=cleaned_voice_hash,
             speed=speed,
-            execution_mode=execution_mode,
+            execution_mode=resolved_execution_mode,
             target_worker_id=normalized_target_worker_id,
             status="queued",
             total_chapters=len(ingested_chapters),
@@ -424,3 +436,41 @@ def get_job(job_id: str, request: Request) -> JobDetailRead:
             **base.model_dump(),
             chapters=[_serialize_chapter(ch) for ch in job.chapters],
         )
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=JobDetailRead)
+def cancel_job(job_id: str, request: Request) -> JobDetailRead:
+    dispatcher: HybridDispatcher = request.app.state.dispatcher
+    try:
+        dispatcher.cancel_job(job_id)
+    except JobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except JobStateConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    return get_job(job_id, request)
+
+
+@router.post("/jobs/{job_id}/retry", response_model=JobDetailRead)
+def retry_job(job_id: str, request: Request) -> JobDetailRead:
+    dispatcher: HybridDispatcher = request.app.state.dispatcher
+    try:
+        dispatcher.retry_job(job_id)
+    except JobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except JobStateConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    return get_job(job_id, request)

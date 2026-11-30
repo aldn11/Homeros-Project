@@ -26,6 +26,8 @@ class HubSettings(BaseSettings):
     dispatcher_enabled: bool = True
     dispatcher_poll_interval_seconds: float = 0.5
     chunk_lease_seconds: int = 90
+    lease_reaper_interval_seconds: float = 10.0
+    chunk_max_retries: int = 3
     local_worker_enabled: bool = False
     local_worker_name: str = "Local Worker"
     local_worker_host: str = "127.0.0.1"

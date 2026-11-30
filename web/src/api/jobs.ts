@@ -41,6 +41,7 @@ export interface JobRecord {
 }
 
 export type PdfExtractionMode = "standard" | "academic";
+export type ExecutionMode = "dedicated" | "distributed";
 
 export interface CreateJobPayload {
   file: File;
@@ -50,6 +51,7 @@ export interface CreateJobPayload {
   voice_id: string;
   voice_hash: string;
   speed?: number;
+  execution_mode?: ExecutionMode;
   target_worker_id?: string | null;
   pdf_mode?: PdfExtractionMode;
 }
@@ -98,9 +100,10 @@ export async function createJob(payload: CreateJobPayload): Promise<JobRecord> {
   formData.append("engine", payload.engine);
   formData.append("voice_id", payload.voice_id);
   formData.append("voice_hash", payload.voice_hash);
+  const executionMode = payload.execution_mode ?? "dedicated";
   formData.append("speed", String(payload.speed ?? 1.0));
-  formData.append("execution_mode", "dedicated");
-  if (payload.target_worker_id) {
+  formData.append("execution_mode", executionMode);
+  if (executionMode === "dedicated" && payload.target_worker_id) {
     formData.append("target_worker_id", payload.target_worker_id);
   }
   if (payload.pdf_mode) {

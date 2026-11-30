@@ -136,7 +136,7 @@ def test_end_to_end_markdown_to_flac_and_wav_download(tmp_path: Path) -> None:
         app.state.engine.dispose()
 
 
-def test_create_job_validation_rejects_unsupported_format_empty_doc_and_distributed_mode(
+def test_create_job_validation_rejects_unsupported_format_empty_doc_and_invalid_mode(
     tmp_path: Path,
 ) -> None:
     settings = HubSettings(
@@ -175,12 +175,21 @@ def test_create_job_validation_rejects_unsupported_format_empty_doc_and_distribu
             )
             assert empty_doc.status_code == 422
 
+            invalid_mode = client.post(
+                "/api/v1/jobs",
+                files={"file": ("ok.txt", b"Hello world from Homeros.", "text/plain")},
+                data={**base_data, "execution_mode": "invalid_mode"},
+            )
+            assert invalid_mode.status_code == 422
+
             distributed = client.post(
                 "/api/v1/jobs",
                 files={"file": ("ok.txt", b"Hello world from Homeros.", "text/plain")},
                 data={**base_data, "execution_mode": "distributed"},
             )
-            assert distributed.status_code == 422
+            assert distributed.status_code == 201
+            assert distributed.json()["execution_mode"] == "distributed"
+            assert distributed.json()["target_worker_id"] is None
 
             traversal = client.post(
                 "/api/v1/jobs",

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from homeros_hub.db.models import Worker
+from homeros_hub.db.models import Chunk, Worker
 from homeros_hub.workers.client import WorkerClient, WorkerProbeError
 
 
@@ -50,7 +50,15 @@ class WorkerMonitor:
             worker = session.get(Worker, worker_id)
             if worker is None:
                 return None
-            worker.status = "busy" if health.busy else "online"
+            has_active_lease = (
+                session.scalar(
+                    select(Chunk.id)
+                    .where(Chunk.worker_id == worker_id, Chunk.status == "leased")
+                    .limit(1)
+                )
+                is not None
+            )
+            worker.status = "busy" if (health.busy or has_active_lease) else "online"
             worker.engine = health.engine
             worker.device_type = health.device_type or "unknown"
             worker.voices_json = voices_serialized

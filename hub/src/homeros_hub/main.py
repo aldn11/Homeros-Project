@@ -14,7 +14,7 @@ from homeros_hub.api.workers import router as workers_router
 from homeros_hub.config import HubSettings
 from homeros_hub.db import models as _models  # noqa: F401
 from homeros_hub.db.engine import Base, create_db_engine, create_session_factory
-from homeros_hub.orchestration.dispatcher import DedicatedDispatcher
+from homeros_hub.orchestration.dispatcher import HybridDispatcher
 from homeros_hub.workers.client import WorkerClient
 from homeros_hub.workers.local_runner import LocalWorkerRunner
 from homeros_hub.workers.monitor import WorkerMonitor
@@ -40,12 +40,14 @@ def create_app(
         client=resolved_client,
         poll_interval_seconds=resolved_settings.worker_poll_interval_seconds,
     )
-    dispatcher = DedicatedDispatcher(
+    dispatcher = HybridDispatcher(
         session_factory=session_factory,
         worker_client=resolved_client,
         data_dir=resolved_settings.data_dir,
         poll_interval_seconds=resolved_settings.dispatcher_poll_interval_seconds,
         lease_seconds=resolved_settings.chunk_lease_seconds,
+        reaper_interval_seconds=resolved_settings.lease_reaper_interval_seconds,
+        max_retries=resolved_settings.chunk_max_retries,
     )
     runner = local_worker_runner
     if runner is None and resolved_settings.local_worker_enabled:
@@ -58,12 +60,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        dispatcher.recover_on_startup()
         if resolved_settings.local_worker_enabled and runner is not None:
             runner.start(session_factory)
         if resolved_settings.worker_monitor_enabled:
             monitor.start()
         if resolved_settings.dispatcher_enabled:
             dispatcher.start()
+            dispatcher.notify()
         try:
             yield
         finally:
