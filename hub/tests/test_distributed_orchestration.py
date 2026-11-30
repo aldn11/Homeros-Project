@@ -433,9 +433,7 @@ def test_lease_reaper_fails_chunk_and_job_after_max_retries(tmp_path: Path) -> N
 
 def test_hub_restart_recovery_skips_completed_chunks_and_chapters(tmp_path: Path) -> None:
     worker_app = create_worker_app(engine=MockEngine())
-    transport = RoutingMockTransport(
-        {"worker-1.local": httpx.ASGITransport(app=worker_app)}
-    )
+    transport = RoutingMockTransport({"worker-1.local": httpx.ASGITransport(app=worker_app)})
     worker_client = WorkerClient(transport=transport)
 
     # Phase 1: Boot Hub with dispatcher disabled to create a 2-chapter job cleanly
@@ -563,9 +561,7 @@ def test_hub_restart_recovery_skips_completed_chunks_and_chapters(tmp_path: Path
 
 def test_hub_restart_recovery_resumes_assembling_job_without_resynthesis(tmp_path: Path) -> None:
     worker_app = create_worker_app(engine=MockEngine())
-    transport = RoutingMockTransport(
-        {"worker-1.local": httpx.ASGITransport(app=worker_app)}
-    )
+    transport = RoutingMockTransport({"worker-1.local": httpx.ASGITransport(app=worker_app)})
     worker_client = WorkerClient(transport=transport)
 
     settings1 = HubSettings(

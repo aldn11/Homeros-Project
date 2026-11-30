@@ -171,9 +171,7 @@ class KokoroOnnxEngine:
 
         sess = getattr(self._kokoro, "sess", None)
         providers = (
-            sess.get_providers()
-            if sess is not None and hasattr(sess, "get_providers")
-            else []
+            sess.get_providers() if sess is not None and hasattr(sess, "get_providers") else []
         )
         self.device_type = detect_device_type(providers)
 
@@ -235,9 +233,7 @@ class KokoroOnnxEngine:
 
         silence_frames = int(int(sample_rate) * (self._trailing_silence_ms / 1000.0))
         if silence_frames > 0:
-            audio_arr = np.concatenate(
-                [audio_arr, np.zeros(silence_frames, dtype=np.float32)]
-            )
+            audio_arr = np.concatenate([audio_arr, np.zeros(silence_frames, dtype=np.float32)])
 
         buffer = io.BytesIO()
         sf.write(buffer, audio_arr, int(sample_rate), format="WAV", subtype="PCM_16")

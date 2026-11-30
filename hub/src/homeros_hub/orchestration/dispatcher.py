@@ -221,9 +221,7 @@ class HybridDispatcher:
             if self.is_worker_in_flight(wid):
                 continue
             other_lease = session.scalar(
-                select(Chunk.id)
-                .where(Chunk.worker_id == wid, Chunk.status == "leased")
-                .limit(1)
+                select(Chunk.id).where(Chunk.worker_id == wid, Chunk.status == "leased").limit(1)
             )
             if other_lease is None:
                 worker = session.get(Worker, wid)
@@ -383,9 +381,7 @@ class HybridDispatcher:
         resumed_jobs = 0
 
         with self._session_factory() as session:
-            stale_chunks = list(
-                session.scalars(select(Chunk).where(Chunk.status == "leased"))
-            )
+            stale_chunks = list(session.scalars(select(Chunk).where(Chunk.status == "leased")))
             for chunk in stale_chunks:
                 chunk.status = "pending"
                 chunk.worker_id = None
@@ -393,17 +389,13 @@ class HybridDispatcher:
                 chunk.lease_expires_at = None
                 recovered_chunks += 1
 
-            busy_workers = list(
-                session.scalars(select(Worker).where(Worker.status == "busy"))
-            )
+            busy_workers = list(session.scalars(select(Worker).where(Worker.status == "busy")))
             for worker in busy_workers:
                 worker.status = "online"
                 reset_workers += 1
 
             unfinished_jobs = list(
-                session.scalars(
-                    select(Job).where(Job.status.in_(ACTIVE_JOB_STATUSES))
-                )
+                session.scalars(select(Job).where(Job.status.in_(ACTIVE_JOB_STATUSES)))
             )
             for job in unfinished_jobs:
                 resumed_jobs += 1
@@ -686,9 +678,7 @@ class HybridDispatcher:
                         c.status == "completed" and c.wav_path is not None for c in ch_chunks
                     ):
                         ordered_wavs = [
-                            self._data_dir / c.wav_path
-                            for c in ch_chunks
-                            if c.wav_path is not None
+                            self._data_dir / c.wav_path for c in ch_chunks if c.wav_path is not None
                         ]
                         work_ch_dir = (
                             self._data_dir / "work" / job.id / f"ch_{chapter.chapter_index:03d}"
@@ -1014,9 +1004,7 @@ class HybridDispatcher:
             .values(status="processing", **job_values)
         )
         session.execute(
-            update(Job)
-            .where(Job.id == job.id, Job.status != "queued")
-            .values(**job_values)
+            update(Job).where(Job.id == job.id, Job.status != "queued").values(**job_values)
         )
         session.execute(
             update(Chapter)
@@ -1059,9 +1047,7 @@ class HybridDispatcher:
             )
             return
 
-        work_ch_dir = (
-            self._data_dir / "work" / leased.job_id / f"ch_{leased.chapter_index:03d}"
-        )
+        work_ch_dir = self._data_dir / "work" / leased.job_id / f"ch_{leased.chapter_index:03d}"
         wav_path = work_ch_dir / f"chunk_{leased.chunk_index:04d}.wav"
         rel_wav_path = str(wav_path.relative_to(self._data_dir))
 
@@ -1160,9 +1146,7 @@ class HybridDispatcher:
             if chapter_ready:
                 job.status = "assembling"
                 ordered_wavs = [
-                    self._data_dir / c.wav_path
-                    for c in chapter_chunks
-                    if c.wav_path is not None
+                    self._data_dir / c.wav_path for c in chapter_chunks if c.wav_path is not None
                 ]
 
             session.commit()
@@ -1189,9 +1173,7 @@ class HybridDispatcher:
                 / assembly.job_category
                 / f"{assembly.job_slug}_{assembly.job_id[:8]}"
             )
-            flac_path = (
-                library_job_dir / "chapters" / f"chapter_{assembly.chapter_index:03d}.flac"
-            )
+            flac_path = library_job_dir / "chapters" / f"chapter_{assembly.chapter_index:03d}.flac"
 
             try:
                 duration_seconds = await assemble_chapter(

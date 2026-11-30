@@ -97,11 +97,7 @@ def test_end_to_end_markdown_to_flac_and_wav_download(tmp_path: Path) -> None:
 
             # Verify chapter_001.flac and chapter_002.flac exist and are non-empty
             library_chapters_dir = (
-                tmp_path
-                / "library"
-                / "books"
-                / f"odyssey-excerpt_{job_id[:8]}"
-                / "chapters"
+                tmp_path / "library" / "books" / f"odyssey-excerpt_{job_id[:8]}" / "chapters"
             )
             ch1_flac = library_chapters_dir / "chapter_001.flac"
             ch2_flac = library_chapters_dir / "chapter_002.flac"

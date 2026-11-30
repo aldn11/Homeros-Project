@@ -144,13 +144,10 @@ def delete_worker(worker_id: str, request: Request) -> Response:
                 detail=f"Worker {worker_id!r} not found.",
             )
 
-        local_active = (
-            worker.is_local
-            and (
-                settings.local_worker_enabled
-                or (local_runner is not None and local_runner.is_running)
-                or worker.status in {"online", "busy"}
-            )
+        local_active = worker.is_local and (
+            settings.local_worker_enabled
+            or (local_runner is not None and local_runner.is_running)
+            or worker.status in {"online", "busy"}
         )
         if local_active:
             raise HTTPException(
@@ -169,9 +166,7 @@ def list_voices(request: Request) -> list[AggregatedVoice]:
     session_factory = request.app.state.session_factory
     with session_factory() as session:
         online_workers = list(
-            session.scalars(
-                select(Worker).where(Worker.status.in_(("online", "busy")))
-            )
+            session.scalars(select(Worker).where(Worker.status.in_(("online", "busy"))))
         )
 
     catalog: dict[tuple[str, str, str], dict[str, object]] = {}

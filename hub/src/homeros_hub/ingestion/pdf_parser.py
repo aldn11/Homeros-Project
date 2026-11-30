@@ -109,9 +109,7 @@ def parse_pdf_document(
     normalized_mode = (pdf_mode or "standard").strip().lower()
     if normalized_mode not in VALID_PDF_MODES:
         supported = ", ".join(sorted(VALID_PDF_MODES))
-        raise IngestionError(
-            f"Unsupported pdf_mode '{pdf_mode}'. Supported modes: {supported}."
-        )
+        raise IngestionError(f"Unsupported pdf_mode '{pdf_mode}'. Supported modes: {supported}.")
 
     try:
         doc = pymupdf.open(stream=content, filetype="pdf")
