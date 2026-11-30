@@ -5,6 +5,7 @@ import {
   createJob,
   fetchVoices,
   type JobRecord,
+  type PdfExtractionMode,
 } from "../api/jobs";
 import { fetchWorkers, type WorkerRecord } from "../api/workers";
 
@@ -21,9 +22,15 @@ const PRESET_CATEGORIES = [
   { value: "__custom__", label: "Custom Category..." },
 ] as const;
 
-function isSupportedTextFile(file: File): boolean {
+const SUPPORTED_EXTENSIONS = [".epub", ".pdf", ".md", ".txt"] as const;
+
+function isSupportedDocumentFile(file: File): boolean {
   const lower = file.name.toLowerCase();
-  return lower.endsWith(".md") || lower.endsWith(".txt");
+  return SUPPORTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function isPdfFile(file: File | null): boolean {
+  return file !== null && file.name.toLowerCase().endsWith(".pdf");
 }
 
 function voiceOptionKey(voice: AggregatedVoice): string {
@@ -39,6 +46,7 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [pdfMode, setPdfMode] = useState<PdfExtractionMode>("standard");
   const [isDragging, setIsDragging] = useState(false);
   const [title, setTitle] = useState("");
   const [categoryPreset, setCategoryPreset] = useState<string>("books");
@@ -113,15 +121,20 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
     return null;
   }
 
+  const isPdfSelected = isPdfFile(selectedFile);
+
   const acceptFile = (file: File | undefined) => {
     if (!file) {
       return;
     }
-    if (!isSupportedTextFile(file)) {
-      setFormError("Only Markdown (.md) and Plain Text (.txt) files are supported in this release.");
+    if (!isSupportedDocumentFile(file)) {
+      setFormError("Supported document formats are .epub, .pdf, .md, and .txt.");
       return;
     }
     setSelectedFile(file);
+    if (!isPdfFile(file)) {
+      setPdfMode("standard");
+    }
     setFormError(null);
   };
 
@@ -134,7 +147,7 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedFile) {
-      setFormError("Please select a .md or .txt file to convert.");
+      setFormError("Please select an .epub, .pdf, .md, or .txt file to convert.");
       return;
     }
     if (!selectedVoice) {
@@ -156,8 +169,10 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
         voice_id: selectedVoice.voice_id,
         voice_hash: selectedVoice.voice_hash,
         target_worker_id: targetWorkerId || null,
+        pdf_mode: isPdfSelected ? pdfMode : undefined,
       });
       setSelectedFile(null);
+      setPdfMode("standard");
       setTitle("");
       setCustomCategory("");
       setTargetWorkerId("");
@@ -187,8 +202,8 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
               New Conversion
             </h2>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Upload Markdown or plain text to synthesize lossless FLAC chapters on a dedicated
-              worker.
+              Upload an EPUB, PDF, Markdown, or plain text document to synthesize lossless FLAC
+              chapters.
             </p>
           </div>
 
@@ -205,7 +220,7 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
           <div>
             <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Source Document (.md, .txt)
+              Source Document (.epub, .pdf, .md, .txt)
             </span>
             <div
               onDragOver={(event) => {
@@ -224,7 +239,7 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".md,.txt,text/markdown,text/plain"
+                accept=".epub,.pdf,.md,.txt,application/epub+zip,application/pdf,text/markdown,text/plain"
                 aria-label="Source Document"
                 onChange={(event) => acceptFile(event.target.files?.[0])}
                 className="sr-only"
@@ -239,16 +254,35 @@ export function NewConversionModal({ isOpen, onClose, onCreated }: NewConversion
               ) : (
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-ink">
-                    Drop a <span className="font-mono">.md</span> or{" "}
+                    Drop an <span className="font-mono">.epub</span>,{" "}
+                    <span className="font-mono">.pdf</span>,{" "}
+                    <span className="font-mono">.md</span>, or{" "}
                     <span className="font-mono">.txt</span> file here, or click to browse
                   </p>
                   <p className="text-xs text-ink-muted">
-                    Top-level Markdown headings (# / ##) automatically split into chapters.
+                    EPUB spine chapters and Markdown headings (# / ##) split automatically.
                   </p>
                 </div>
               )}
             </div>
           </div>
+
+          {isPdfSelected && (
+            <label className="block space-y-1.5 border border-sand-border bg-parchment p-3 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              <span>PDF Extraction Mode</span>
+              <select
+                value={pdfMode}
+                onChange={(event) => setPdfMode(event.target.value as PdfExtractionMode)}
+                className="w-full border border-sand-border bg-parchment-elevated px-3 py-2 text-sm font-normal normal-case tracking-normal text-ink focus:border-terracotta focus:outline-none"
+              >
+                <option value="standard">Standard</option>
+                <option value="academic">Academic / Multi-column</option>
+              </select>
+              <span className="block text-[11px] font-normal normal-case tracking-normal text-ink-muted">
+                Academic mode crops top/bottom 7% margins and reads left column before right column.
+              </span>
+            </label>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="space-y-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">

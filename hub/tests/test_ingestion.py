@@ -126,7 +126,7 @@ def test_router_ingests_markdown_and_rejects_unsupported_or_empty() -> None:
     assert len(chapters[1].chunks) == 1
 
     with pytest.raises(UnsupportedFormatError):
-        ingest_document(filename="paper.pdf", content=b"%PDF-1.4", fallback_title="Paper")
+        ingest_document(filename="paper.docx", content=b"PK\x03\x04", fallback_title="Paper")
 
     with pytest.raises(EmptyDocumentError):
         ingest_document(

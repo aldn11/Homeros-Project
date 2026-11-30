@@ -157,7 +157,13 @@ def test_create_job_validation_rejects_unsupported_format_empty_doc_and_distribu
 
             bad_ext = client.post(
                 "/api/v1/jobs",
-                files={"file": ("book.pdf", b"%PDF-1.4", "application/pdf")},
+                files={
+                    "file": (
+                        "book.docx",
+                        b"PK\x03\x04",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )
+                },
                 data=base_data,
             )
             assert bad_ext.status_code == 422

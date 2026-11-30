@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from homeros_hub.db.models import Chapter, Chunk, Job, Worker
+from homeros_hub.ingestion.pdf_parser import VALID_PDF_MODES
 from homeros_hub.ingestion.router import IngestionError, detect_source_format, ingest_document
 
 router = APIRouter(prefix="/api/v1", tags=["jobs"])
@@ -39,7 +40,12 @@ def _sanitize_filename(filename: str) -> str:
     cleaned = _FILENAME_INVALID_RE.sub("_", base).lstrip(".")
     if not cleaned or cleaned in {".", ".."}:
         return "document.txt"
-    return cleaned[:200]
+    if len(cleaned) > 200:
+        path_obj = Path(cleaned)
+        suffix = path_obj.suffix[:20]
+        stem = path_obj.stem[: max(1, 200 - len(suffix))]
+        cleaned = f"{stem}{suffix}"
+    return cleaned
 
 
 def _lookup_voice_name(
@@ -221,6 +227,7 @@ async def create_job(
     speed: Annotated[float, Form()] = 1.0,
     execution_mode: Annotated[str, Form()] = "dedicated",
     target_worker_id: Annotated[str | None, Form()] = None,
+    pdf_mode: Annotated[str | None, Form()] = None,
 ) -> JobDetailRead:
     if execution_mode != "dedicated":
         raise HTTPException(
@@ -252,10 +259,19 @@ async def create_job(
 
     try:
         source_format = detect_source_format(original_filename)
+        resolved_pdf_mode: str | None = None
+        if source_format == "pdf":
+            resolved_pdf_mode = (pdf_mode or "standard").strip().lower()
+            if resolved_pdf_mode not in VALID_PDF_MODES:
+                supported = ", ".join(sorted(VALID_PDF_MODES))
+                raise IngestionError(
+                    f"Unsupported pdf_mode '{pdf_mode}'. Supported modes: {supported}."
+                )
         ingested_chapters = ingest_document(
             filename=original_filename,
             content=content,
             fallback_title=resolved_title,
+            pdf_mode=resolved_pdf_mode,
         )
     except IngestionError as exc:
         raise HTTPException(
@@ -292,7 +308,7 @@ async def create_job(
             category=resolved_category,
             source_filename=original_filename,
             source_format=source_format,
-            pdf_mode=None,
+            pdf_mode=resolved_pdf_mode,
             engine=cleaned_engine,
             voice_id=cleaned_voice_id,
             voice_name=voice_name,
@@ -337,7 +353,7 @@ async def create_job(
         upload_dir = (data_dir / "uploads" / job.id).resolve()
         upload_dir.mkdir(parents=True, exist_ok=True)
         upload_path = (upload_dir / original_filename).resolve()
-        if upload_path.parent != upload_dir:
+        if upload_path.parent != upload_dir or not upload_path.is_relative_to(upload_dir):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid upload filename.",

@@ -40,6 +40,8 @@ export interface JobRecord {
   completed_at: string | null;
 }
 
+export type PdfExtractionMode = "standard" | "academic";
+
 export interface CreateJobPayload {
   file: File;
   title?: string;
@@ -49,6 +51,7 @@ export interface CreateJobPayload {
   voice_hash: string;
   speed?: number;
   target_worker_id?: string | null;
+  pdf_mode?: PdfExtractionMode;
 }
 
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -99,6 +102,9 @@ export async function createJob(payload: CreateJobPayload): Promise<JobRecord> {
   formData.append("execution_mode", "dedicated");
   if (payload.target_worker_id) {
     formData.append("target_worker_id", payload.target_worker_id);
+  }
+  if (payload.pdf_mode) {
+    formData.append("pdf_mode", payload.pdf_mode);
   }
 
   const response = await fetch("/api/v1/jobs", {
