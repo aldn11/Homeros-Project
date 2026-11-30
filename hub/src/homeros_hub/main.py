@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,10 +8,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from homeros_hub.api.exports import router as exports_router
+from homeros_hub.api.jobs import router as jobs_router
 from homeros_hub.api.workers import router as workers_router
 from homeros_hub.config import HubSettings
 from homeros_hub.db import models as _models  # noqa: F401
 from homeros_hub.db.engine import Base, create_db_engine, create_session_factory
+from homeros_hub.orchestration.dispatcher import DedicatedDispatcher
 from homeros_hub.workers.client import WorkerClient
 from homeros_hub.workers.local_runner import LocalWorkerRunner
 from homeros_hub.workers.monitor import WorkerMonitor
@@ -28,12 +32,20 @@ def create_app(
     session_factory = create_session_factory(engine)
 
     resolved_client = worker_client or WorkerClient(
-        timeout_seconds=resolved_settings.worker_health_timeout_seconds
+        timeout_seconds=resolved_settings.worker_health_timeout_seconds,
+        synthesize_timeout_seconds=resolved_settings.worker_synthesize_timeout_seconds,
     )
     monitor = WorkerMonitor(
         session_factory=session_factory,
         client=resolved_client,
         poll_interval_seconds=resolved_settings.worker_poll_interval_seconds,
+    )
+    dispatcher = DedicatedDispatcher(
+        session_factory=session_factory,
+        worker_client=resolved_client,
+        data_dir=resolved_settings.data_dir,
+        poll_interval_seconds=resolved_settings.dispatcher_poll_interval_seconds,
+        lease_seconds=resolved_settings.chunk_lease_seconds,
     )
     runner = local_worker_runner
     if runner is None and resolved_settings.local_worker_enabled:
@@ -50,9 +62,12 @@ def create_app(
             runner.start(session_factory)
         if resolved_settings.worker_monitor_enabled:
             monitor.start()
+        if resolved_settings.dispatcher_enabled:
+            dispatcher.start()
         try:
             yield
         finally:
+            await dispatcher.stop()
             await monitor.stop()
             if runner is not None:
                 runner.stop()
@@ -63,7 +78,9 @@ def create_app(
     app.state.session_factory = session_factory
     app.state.worker_client = resolved_client
     app.state.worker_monitor = monitor
+    app.state.dispatcher = dispatcher
     app.state.local_worker_runner = runner
+    app.state.export_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     app.add_middleware(
         CORSMiddleware,
@@ -74,6 +91,8 @@ def create_app(
     )
 
     app.include_router(workers_router)
+    app.include_router(jobs_router)
+    app.include_router(exports_router)
 
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:

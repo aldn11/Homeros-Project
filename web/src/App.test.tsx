@@ -9,9 +9,10 @@ describe("App navigation shell and Hub health indicator", () => {
   });
 
   it("renders navigation tabs and shows live Hub Online status", async () => {
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/health")) {
+        return new Response(
           JSON.stringify({
             status: "ok",
             service: "homeros-hub",
@@ -19,14 +20,13 @@ describe("App navigation shell and Hub health indicator", () => {
             database: "ok",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
-        )
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify([]), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        })
-      );
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
 
     render(<App />);
 

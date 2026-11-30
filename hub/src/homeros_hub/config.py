@@ -21,7 +21,11 @@ class HubSettings(BaseSettings):
     )
     worker_poll_interval_seconds: float = 5.0
     worker_health_timeout_seconds: float = 5.0
+    worker_synthesize_timeout_seconds: float = 120.0
     worker_monitor_enabled: bool = True
+    dispatcher_enabled: bool = True
+    dispatcher_poll_interval_seconds: float = 0.5
+    chunk_lease_seconds: int = 90
     local_worker_enabled: bool = False
     local_worker_name: str = "Local Worker"
     local_worker_host: str = "127.0.0.1"
