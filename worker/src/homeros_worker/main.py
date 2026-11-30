@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from homeros_worker.config import WorkerSettings
 from homeros_worker.engines.base import EngineAdapter
+from homeros_worker.engines.kokoro_onnx import KokoroOnnxEngine
 from homeros_worker.engines.mock import MockEngine
 
 
@@ -19,17 +20,36 @@ class SynthesizeRequest(BaseModel):
     speed: float = Field(default=1.0, gt=0.0, le=4.0)
 
 
+def _build_engine(settings: WorkerSettings) -> EngineAdapter:
+    if settings.engine == "mock":
+        return MockEngine(
+            device_type=settings.device_type,
+            sample_rate=settings.sample_rate,
+            trailing_silence_ms=settings.trailing_silence_ms,
+        )
+    if settings.engine == "kokoro-onnx":
+        return KokoroOnnxEngine(
+            model_path=settings.model_path,
+            voices_bin_path=settings.voices_bin_path,
+            voices_dir=settings.voices_dir,
+            sample_rate=settings.sample_rate,
+            trailing_silence_ms=settings.trailing_silence_ms,
+            omp_num_threads=settings.omp_num_threads,
+            onnxruntime_num_threads=settings.onnxruntime_num_threads,
+            thermal_delay_seconds=settings.thermal_delay_seconds,
+            espeak_library_path=settings.espeak_library_path,
+            espeak_data_path=settings.espeak_data_path,
+        )
+    raise ValueError(f"Unsupported worker engine: {settings.engine}")
+
+
 def create_app(
     *,
     engine: EngineAdapter | None = None,
     settings: WorkerSettings | None = None,
 ) -> FastAPI:
     resolved_settings = settings or WorkerSettings()
-    resolved_engine: EngineAdapter = engine or MockEngine(
-        device_type=resolved_settings.device_type,
-        sample_rate=resolved_settings.sample_rate,
-        trailing_silence_ms=resolved_settings.trailing_silence_ms,
-    )
+    resolved_engine: EngineAdapter = engine or _build_engine(resolved_settings)
     synthesis_lock = threading.Lock()
 
     app = FastAPI(title="Homeros Worker", version="0.1.0")

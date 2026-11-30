@@ -6,11 +6,14 @@ build-backend = "setuptools.build_meta"
 name = "homeros-worker"
 version = "0.1.0"
 description = "Homeros Project stateless TTS Worker service"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "fastapi>=0.115.0",
+    "kokoro-onnx>=0.4.0",
+    "numpy>=1.26.0",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.3.0",
+    "soundfile>=0.12.1",
     "uvicorn[standard]>=0.30.0",
 ]
 
