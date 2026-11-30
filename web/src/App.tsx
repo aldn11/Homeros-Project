@@ -44,7 +44,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-parchment text-ink">
       <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}

@@ -1,3 +1,24 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #faf3e8;
+    color: #3d1a0b;
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  }
+}
+
+@layer utilities {
+  .bg-halftone {
+    background-image: radial-gradient(rgba(184, 77, 36, 0.09) 1px, transparent 1px);
+    background-size: 8px 8px;
+  }
+
+  .bg-halftone-subtle {
+    background-image: radial-gradient(rgba(184, 77, 36, 0.06) 1px, transparent 1px);
+    background-size: 10px 10px;
+  }
+}

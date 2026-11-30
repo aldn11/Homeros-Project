@@ -9,17 +9,24 @@ describe("App navigation shell and Hub health indicator", () => {
   });
 
   it("renders navigation tabs and shows live Hub Online status", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "ok",
-          service: "homeros-hub",
-          version: "0.1.0",
-          database: "ok",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: "ok",
+            service: "homeros-hub",
+            version: "0.1.0",
+            database: "ok",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
       )
-    );
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
 
     render(<App />);
 
@@ -33,5 +40,8 @@ describe("App navigation shell and Hub health indicator", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Workers" }));
     expect(screen.getByRole("heading", { name: "Workers" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("No Workers Registered")).toBeInTheDocument();
+    });
   });
 });

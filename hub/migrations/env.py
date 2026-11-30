@@ -5,6 +5,7 @@ from logging.config import fileConfig
 from alembic import context
 
 from homeros_hub.config import HubSettings
+from homeros_hub.db import models as _models  # noqa: F401
 from homeros_hub.db.engine import Base, create_db_engine
 
 config = context.config

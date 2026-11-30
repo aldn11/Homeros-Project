@@ -28,8 +28,30 @@ def test_sqlite_engine_enables_required_pragmas(tmp_path: Path) -> None:
 
 def test_alembic_initial_setup_runs_cleanly(tmp_path: Path) -> None:
     hub_root = Path(__file__).resolve().parents[1]
+    db_path = tmp_path / "alembic.db"
     alembic_cfg = Config(str(hub_root / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(hub_root / "migrations"))
-    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{tmp_path / 'alembic.db'}")
+    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
 
     command.upgrade(alembic_cfg, "head")
+
+    engine = create_db_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.connect() as conn:
+            columns = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(workers);")).fetchall()
+            }
+        assert columns == {
+            "id",
+            "name",
+            "base_url",
+            "is_local",
+            "status",
+            "engine",
+            "device_type",
+            "voices_json",
+            "last_seen_at",
+            "created_at",
+        }
+    finally:
+        engine.dispose()

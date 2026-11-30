@@ -19,6 +19,14 @@ class HubSettings(BaseSettings):
             "http://127.0.0.1:5173",
         ]
     )
+    worker_poll_interval_seconds: float = 5.0
+    worker_health_timeout_seconds: float = 5.0
+    worker_monitor_enabled: bool = True
+    local_worker_enabled: bool = False
+    local_worker_name: str = "Local Worker"
+    local_worker_host: str = "127.0.0.1"
+    local_worker_port: int = 8880
+    local_worker_engine: str = "kokoro-onnx"
 
     @property
     def resolved_database_url(self) -> str:
@@ -26,3 +34,7 @@ class HubSettings(BaseSettings):
             return self.database_url
         db_path = self.data_dir.resolve() / "homeros.db"
         return f"sqlite:///{db_path}"
+
+    @property
+    def local_worker_base_url(self) -> str:
+        return f"http://{self.local_worker_host}:{self.local_worker_port}"

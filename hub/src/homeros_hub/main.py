@@ -1,22 +1,69 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from homeros_hub.api.workers import router as workers_router
 from homeros_hub.config import HubSettings
-from homeros_hub.db.engine import create_db_engine, create_session_factory
+from homeros_hub.db import models as _models  # noqa: F401
+from homeros_hub.db.engine import Base, create_db_engine, create_session_factory
+from homeros_hub.workers.client import WorkerClient
+from homeros_hub.workers.local_runner import LocalWorkerRunner
+from homeros_hub.workers.monitor import WorkerMonitor
 
 
-def create_app(*, settings: HubSettings | None = None) -> FastAPI:
+def create_app(
+    *,
+    settings: HubSettings | None = None,
+    worker_client: WorkerClient | None = None,
+    local_worker_runner: LocalWorkerRunner | None = None,
+) -> FastAPI:
     resolved_settings = settings or HubSettings()
     engine = create_db_engine(resolved_settings.resolved_database_url)
+    Base.metadata.create_all(engine)
     session_factory = create_session_factory(engine)
 
-    app = FastAPI(title="Homeros Hub", version="0.1.0")
+    resolved_client = worker_client or WorkerClient(
+        timeout_seconds=resolved_settings.worker_health_timeout_seconds
+    )
+    monitor = WorkerMonitor(
+        session_factory=session_factory,
+        client=resolved_client,
+        poll_interval_seconds=resolved_settings.worker_poll_interval_seconds,
+    )
+    runner = local_worker_runner
+    if runner is None and resolved_settings.local_worker_enabled:
+        runner = LocalWorkerRunner(
+            host=resolved_settings.local_worker_host,
+            port=resolved_settings.local_worker_port,
+            name=resolved_settings.local_worker_name,
+            engine=resolved_settings.local_worker_engine,
+        )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if resolved_settings.local_worker_enabled and runner is not None:
+            runner.start(session_factory)
+        if resolved_settings.worker_monitor_enabled:
+            monitor.start()
+        try:
+            yield
+        finally:
+            await monitor.stop()
+            if runner is not None:
+                runner.stop()
+
+    app = FastAPI(title="Homeros Hub", version="0.1.0", lifespan=lifespan)
     app.state.settings = resolved_settings
     app.state.engine = engine
     app.state.session_factory = session_factory
+    app.state.worker_client = resolved_client
+    app.state.worker_monitor = monitor
+    app.state.local_worker_runner = runner
 
     app.add_middleware(
         CORSMiddleware,
@@ -25,6 +72,8 @@ def create_app(*, settings: HubSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    app.include_router(workers_router)
 
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:
