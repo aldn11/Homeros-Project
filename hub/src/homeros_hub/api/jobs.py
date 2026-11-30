@@ -20,6 +20,10 @@ from homeros_hub.orchestration.dispatcher import (
     JobNotFoundError,
     JobStateConflictError,
 )
+from homeros_hub.orchestration.progress import (
+    compute_job_progress,
+    get_active_worker_names,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["jobs"])
 
@@ -148,34 +152,11 @@ def _serialize_job(
     chapters: list[Chapter],
     active_worker_names: list[str],
 ) -> JobRead:
-    if job.status == "completed":
-        progress_percent = 100.0
-    elif job.total_chunks > 0:
-        progress_percent = round((job.completed_chunks / job.total_chunks) * 100.0, 1)
-    else:
-        progress_percent = 0.0
-
-    current_chapter: Chapter | None = None
-    for ch in chapters:
-        if ch.status in {"processing", "pending"}:
-            current_chapter = ch
-            break
-    if current_chapter is None and chapters:
-        current_chapter = chapters[-1]
-
-    if current_chapter is None:
-        current_chapter_index = None
-        current_chapter_percent = 0.0
-    else:
-        current_chapter_index = current_chapter.chapter_index
-        if current_chapter.status == "assembled":
-            current_chapter_percent = 100.0
-        elif current_chapter.total_chunks > 0:
-            current_chapter_percent = round(
-                (current_chapter.completed_chunks / current_chapter.total_chunks) * 100.0, 1
-            )
-        else:
-            current_chapter_percent = 0.0
+    snapshot = compute_job_progress(
+        job,
+        chapters=chapters,
+        active_workers=active_worker_names,
+    )
 
     return JobRead(
         id=job.id,
@@ -198,27 +179,15 @@ def _serialize_job(
         completed_chapters=job.completed_chapters,
         total_chunks=job.total_chunks,
         completed_chunks=job.completed_chunks,
-        progress_percent=progress_percent,
-        current_chapter_index=current_chapter_index,
-        current_chapter_percent=current_chapter_percent,
-        active_worker_names=active_worker_names,
+        progress_percent=snapshot.progress_percent,
+        current_chapter_index=snapshot.current_chapter_index,
+        current_chapter_percent=snapshot.current_chapter_percent,
+        active_worker_names=snapshot.active_workers,
         duration_seconds=job.duration_seconds,
         created_at=job.created_at,
         updated_at=job.updated_at,
         completed_at=job.completed_at,
     )
-
-
-def _get_active_worker_names(session: Session, job_id: str) -> list[str]:
-    names = list(
-        session.scalars(
-            select(Worker.name)
-            .join(Chunk, Chunk.worker_id == Worker.id)
-            .where(Chunk.job_id == job_id, Chunk.status == "leased")
-            .distinct()
-        )
-    )
-    return sorted(names)
 
 
 @router.post("/jobs", response_model=JobDetailRead, status_code=status.HTTP_201_CREATED)
@@ -380,6 +349,15 @@ async def create_job(
             **base.model_dump(),
             chapters=[_serialize_chapter(ch) for ch in created_chapters],
         )
+        initial_progress_payload = compute_job_progress(
+            job,
+            chapters=created_chapters,
+            active_workers=[],
+        ).to_progress_payload()
+
+    broadcaster = getattr(request.app.state, "event_broadcaster", None)
+    if broadcaster is not None:
+        broadcaster.publish("job.progress", initial_progress_payload)
 
     dispatcher = getattr(request.app.state, "dispatcher", None)
     if dispatcher is not None:
@@ -409,7 +387,7 @@ def list_jobs(
             _serialize_job(
                 job,
                 chapters=job.chapters,
-                active_worker_names=_get_active_worker_names(session, job.id),
+                active_worker_names=get_active_worker_names(session, job.id),
             )
             for job in jobs
         ]
@@ -430,7 +408,7 @@ def get_job(job_id: str, request: Request) -> JobDetailRead:
         base = _serialize_job(
             job,
             chapters=job.chapters,
-            active_worker_names=_get_active_worker_names(session, job.id),
+            active_worker_names=get_active_worker_names(session, job.id),
         )
         return JobDetailRead(
             **base.model_dump(),

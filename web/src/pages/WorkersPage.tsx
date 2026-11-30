@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
+import { useHubEvents, type WorkerUpdatedEvent } from "../api/events";
 import {
   deleteWorker,
   fetchWorkers,
@@ -89,6 +90,29 @@ export function WorkersPage() {
       window.clearInterval(timer);
     };
   }, [loadWorkers]);
+
+  const handleWorkerUpdated = useCallback((event: WorkerUpdatedEvent) => {
+    setWorkers((prev) =>
+      prev.map((worker) =>
+        worker.id === event.worker_id
+          ? {
+              ...worker,
+              status: event.status,
+              device_type: event.device_type,
+            }
+          : worker
+      )
+    );
+  }, []);
+
+  useHubEvents({
+    onWorkerUpdated: handleWorkerUpdated,
+    onOpen: (needsResync) => {
+      if (needsResync) {
+        void loadWorkers();
+      }
+    },
+  });
 
   const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

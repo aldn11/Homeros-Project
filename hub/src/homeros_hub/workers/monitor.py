@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from homeros_hub.api.events import EventBroadcaster
 from homeros_hub.db.models import Chunk, Worker
 from homeros_hub.workers.client import WorkerClient, WorkerProbeError
 
@@ -19,12 +20,26 @@ class WorkerMonitor:
         session_factory: sessionmaker[Session],
         client: WorkerClient,
         poll_interval_seconds: float = 5.0,
+        event_broadcaster: EventBroadcaster | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._client = client
         self._poll_interval_seconds = poll_interval_seconds
+        self._event_broadcaster = event_broadcaster
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+
+    def _emit_worker_updated(self, worker: Worker) -> None:
+        if self._event_broadcaster is None:
+            return
+        self._event_broadcaster.publish(
+            "worker.updated",
+            {
+                "worker_id": worker.id,
+                "status": worker.status,
+                "device_type": worker.device_type,
+            },
+        )
 
     async def probe_and_update_worker(self, worker_id: str) -> Worker | None:
         with self._session_factory() as session:
@@ -40,9 +55,12 @@ class WorkerMonitor:
                 worker = session.get(Worker, worker_id)
                 if worker is None:
                     return None
+                prev_status = worker.status
                 worker.status = "offline"
                 session.commit()
                 session.refresh(worker)
+                if prev_status != worker.status:
+                    self._emit_worker_updated(worker)
                 return worker
 
         voices_serialized = json.dumps([voice.model_dump() for voice in health.voices])
@@ -50,6 +68,8 @@ class WorkerMonitor:
             worker = session.get(Worker, worker_id)
             if worker is None:
                 return None
+            prev_status = worker.status
+            prev_device_type = worker.device_type
             has_active_lease = (
                 session.scalar(
                     select(Chunk.id)
@@ -65,6 +85,8 @@ class WorkerMonitor:
             worker.last_seen_at = datetime.now(UTC)
             session.commit()
             session.refresh(worker)
+            if prev_status != worker.status or prev_device_type != worker.device_type:
+                self._emit_worker_updated(worker)
             return worker
 
     async def poll_once(self) -> list[Worker]:

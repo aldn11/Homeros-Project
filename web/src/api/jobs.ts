@@ -1,3 +1,5 @@
+import { parseErrorMessage } from "./http";
+
 export interface AggregatedVoice {
   engine: string;
   voice_id: string;
@@ -56,24 +58,6 @@ export interface CreateJobPayload {
   pdf_mode?: PdfExtractionMode;
 }
 
-async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const data = (await response.json()) as { detail?: unknown };
-    if (typeof data.detail === "string" && data.detail.trim()) {
-      return data.detail;
-    }
-    if (Array.isArray(data.detail) && data.detail.length > 0) {
-      const first = data.detail[0] as { msg?: string };
-      if (first?.msg) {
-        return first.msg;
-      }
-    }
-  } catch {
-    // ignore JSON parse failure
-  }
-  return fallback;
-}
-
 export async function fetchVoices(signal?: AbortSignal): Promise<AggregatedVoice[]> {
   const response = await fetch("/api/v1/voices", { signal });
   if (!response.ok) {
@@ -118,6 +102,26 @@ export async function createJob(payload: CreateJobPayload): Promise<JobRecord> {
     throw new Error(
       await parseErrorMessage(response, `Failed to create conversion job (${response.status})`)
     );
+  }
+  return (await response.json()) as JobRecord;
+}
+
+export async function cancelJob(jobId: string): Promise<JobRecord> {
+  const response = await fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to cancel job (${response.status})`));
+  }
+  return (await response.json()) as JobRecord;
+}
+
+export async function retryJob(jobId: string): Promise<JobRecord> {
+  const response = await fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}/retry`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to retry job (${response.status})`));
   }
   return (await response.json()) as JobRecord;
 }

@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from homeros_hub.api.events import EventBroadcaster
+from homeros_hub.api.events import router as events_router
 from homeros_hub.api.exports import router as exports_router
 from homeros_hub.api.jobs import router as jobs_router
 from homeros_hub.api.workers import router as workers_router
@@ -35,10 +37,12 @@ def create_app(
         timeout_seconds=resolved_settings.worker_health_timeout_seconds,
         synthesize_timeout_seconds=resolved_settings.worker_synthesize_timeout_seconds,
     )
+    event_broadcaster = EventBroadcaster()
     monitor = WorkerMonitor(
         session_factory=session_factory,
         client=resolved_client,
         poll_interval_seconds=resolved_settings.worker_poll_interval_seconds,
+        event_broadcaster=event_broadcaster,
     )
     dispatcher = HybridDispatcher(
         session_factory=session_factory,
@@ -48,6 +52,7 @@ def create_app(
         lease_seconds=resolved_settings.chunk_lease_seconds,
         reaper_interval_seconds=resolved_settings.lease_reaper_interval_seconds,
         max_retries=resolved_settings.chunk_max_retries,
+        event_broadcaster=event_broadcaster,
     )
     runner = local_worker_runner
     if runner is None and resolved_settings.local_worker_enabled:
@@ -71,6 +76,7 @@ def create_app(
         try:
             yield
         finally:
+            event_broadcaster.close()
             await dispatcher.stop()
             await monitor.stop()
             if runner is not None:
@@ -81,6 +87,7 @@ def create_app(
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.worker_client = resolved_client
+    app.state.event_broadcaster = event_broadcaster
     app.state.worker_monitor = monitor
     app.state.dispatcher = dispatcher
     app.state.local_worker_runner = runner
@@ -97,6 +104,7 @@ def create_app(
     app.include_router(workers_router)
     app.include_router(jobs_router)
     app.include_router(exports_router)
+    app.include_router(events_router)
 
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkerRecord } from "../api/workers";
@@ -132,5 +132,59 @@ describe("WorkersPage", () => {
     await waitFor(() => {
       expect(screen.queryByText("GPU Workstation")).not.toBeInTheDocument();
     });
+  });
+
+  it("updates worker status and hardware live when worker.updated SSE events arrive", async () => {
+    const originalEventSource = globalThis.EventSource;
+    const listeners = new Map<string, Set<(event: Event) => void>>();
+
+    class StubEventSource {
+      constructor(_url: string) {}
+      addEventListener(type: string, listener: (event: Event) => void): void {
+        const set = listeners.get(type) ?? new Set();
+        set.add(listener);
+        listeners.set(type, set);
+      }
+      close(): void {}
+    }
+
+    globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
+
+    try {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(JSON.stringify([LOCAL_WORKER]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+      render(<WorkersPage />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Local Worker")).toBeInTheDocument();
+      });
+      expect(screen.getByText("Online")).toBeInTheDocument();
+      expect(screen.getByText("CPU")).toBeInTheDocument();
+
+      act(() => {
+        const event = new MessageEvent("worker.updated", {
+          data: JSON.stringify({
+            worker_id: LOCAL_WORKER.id,
+            status: "busy",
+            device_type: "cuda",
+          }),
+        });
+        for (const cb of listeners.get("worker.updated") ?? []) {
+          cb(event);
+        }
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText("Busy")).toBeInTheDocument();
+        expect(screen.getByText("CUDA")).toBeInTheDocument();
+      });
+    } finally {
+      globalThis.EventSource = originalEventSource;
+    }
   });
 });

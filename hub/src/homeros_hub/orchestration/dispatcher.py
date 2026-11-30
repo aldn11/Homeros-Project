@@ -11,8 +11,10 @@ from pathlib import Path
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from homeros_hub.api.events import EventBroadcaster
 from homeros_hub.db.models import Chapter, Chunk, Job, Worker
 from homeros_hub.orchestration.assembler import AssemblyError, assemble_chapter
+from homeros_hub.orchestration.progress import build_job_progress_snapshot
 from homeros_hub.workers.client import WorkerClient, WorkerSynthesisError
 
 logger = logging.getLogger(__name__)
@@ -140,6 +142,7 @@ class HybridDispatcher:
         lease_seconds: int = 90,
         reaper_interval_seconds: float = 10.0,
         max_retries: int = 3,
+        event_broadcaster: EventBroadcaster | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._worker_client = worker_client
@@ -148,6 +151,7 @@ class HybridDispatcher:
         self._lease_seconds = lease_seconds
         self._reaper_interval_seconds = reaper_interval_seconds
         self._max_retries = max_retries
+        self._event_broadcaster = event_broadcaster
 
         self._dispatch_task: asyncio.Task[None] | None = None
         self._reaper_task: asyncio.Task[None] | None = None
@@ -216,7 +220,27 @@ class HybridDispatcher:
                 if in_flight_worker_id == expected_worker_id and not task.done():
                     task.cancel()
 
-    def _release_idle_workers(self, session: Session, worker_ids: set[str]) -> None:
+    def _publish_events(self, events: list[tuple[str, dict[str, object]]]) -> None:
+        if self._event_broadcaster is None:
+            return
+        for event_name, payload in events:
+            self._event_broadcaster.publish(event_name, payload)
+
+    @staticmethod
+    def _worker_updated_event(worker: Worker) -> tuple[str, dict[str, object]]:
+        return (
+            "worker.updated",
+            {
+                "worker_id": worker.id,
+                "status": worker.status,
+                "device_type": worker.device_type,
+            },
+        )
+
+    def _release_idle_workers(
+        self, session: Session, worker_ids: set[str]
+    ) -> list[tuple[str, dict[str, object]]]:
+        worker_events: list[tuple[str, dict[str, object]]] = []
         for wid in worker_ids:
             if self.is_worker_in_flight(wid):
                 continue
@@ -227,6 +251,8 @@ class HybridDispatcher:
                 worker = session.get(Worker, wid)
                 if worker is not None and worker.status == "busy":
                     worker.status = "online"
+                    worker_events.append(self._worker_updated_event(worker))
+        return worker_events
 
     def _release_job_leased_chunks(
         self,
@@ -234,14 +260,14 @@ class HybridDispatcher:
         job_id: str,
         *,
         exclude_chunk_id: str | None = None,
-    ) -> list[tuple[str, str]]:
+    ) -> tuple[list[tuple[str, str]], list[tuple[str, dict[str, object]]]]:
         stmt = select(Chunk).where(Chunk.job_id == job_id, Chunk.status == "leased")
         if exclude_chunk_id is not None:
             stmt = stmt.where(Chunk.id != exclude_chunk_id)
 
         leased_chunks = list(session.scalars(stmt))
         if not leased_chunks:
-            return []
+            return [], []
 
         released_worker_ids: set[str] = set()
         tasks_to_cancel: list[tuple[str, str]] = []
@@ -255,8 +281,8 @@ class HybridDispatcher:
             chunk.lease_expires_at = None
 
         session.flush()
-        self._release_idle_workers(session, released_worker_ids)
-        return tasks_to_cancel
+        worker_events = self._release_idle_workers(session, released_worker_ids)
+        return tasks_to_cancel, worker_events
 
     def _reconcile_job_progress(
         self,
@@ -335,6 +361,7 @@ class HybridDispatcher:
 
     def cancel_job(self, job_id: str) -> None:
         now = datetime.now(UTC)
+        pending_events: list[tuple[str, dict[str, object]]] = []
         with self._session_factory() as session:
             job = session.get(Job, job_id)
             if job is None:
@@ -345,11 +372,18 @@ class HybridDispatcher:
             if job.status != "cancelled":
                 job.status = "cancelled"
                 job.updated_at = now
-                self._release_job_leased_chunks(session, job.id)
+                _, worker_events = self._release_job_leased_chunks(session, job.id)
+                pending_events.extend(worker_events)
+                snapshot = build_job_progress_snapshot(session, job.id)
+                if snapshot is not None:
+                    pending_events.append(("job.progress", snapshot.to_progress_payload()))
                 session.commit()
+
+        self._publish_events(pending_events)
 
     def retry_job(self, job_id: str) -> None:
         now = datetime.now(UTC)
+        pending_events: list[tuple[str, dict[str, object]]] = []
         with self._session_factory() as session:
             job = session.get(Job, job_id)
             if job is None:
@@ -368,9 +402,13 @@ class HybridDispatcher:
                 now=now,
             )
             session.flush()
-            self._release_idle_workers(session, released_worker_ids)
+            pending_events.extend(self._release_idle_workers(session, released_worker_ids))
+            snapshot = build_job_progress_snapshot(session, job.id)
+            if snapshot is not None:
+                pending_events.append(("job.progress", snapshot.to_progress_payload()))
             session.commit()
 
+        self._publish_events(pending_events)
         self.notify()
 
     def recover_on_startup(self) -> dict[str, int]:
@@ -435,6 +473,8 @@ class HybridDispatcher:
         utc_now = _to_utc(now)
         reaped = 0
         tasks_to_cancel: list[tuple[str, str]] = []
+        pending_events: list[tuple[str, dict[str, object]]] = []
+        affected_jobs: dict[str, bool] = {}
 
         with self._session_factory() as session:
             expired_chunks = list(
@@ -464,7 +504,9 @@ class HybridDispatcher:
                     chunk.lease_expires_at = None
                     session.flush()
                     if expired_worker_id is not None:
-                        self._release_idle_workers(session, {expired_worker_id})
+                        pending_events.extend(
+                            self._release_idle_workers(session, {expired_worker_id})
+                        )
                         tasks_to_cancel.append((chunk.id, expired_worker_id))
                     continue
 
@@ -501,21 +543,37 @@ class HybridDispatcher:
                         # Mark timed-out worker offline until next health check recovers it,
                         # preventing a hung node from immediately re-claiming the chunk.
                         worker.status = "offline"
+                        pending_events.append(self._worker_updated_event(worker))
                     tasks_to_cancel.append((chunk.id, expired_worker_id))
 
                 if job_failed and job is not None:
-                    sibling_tasks = self._release_job_leased_chunks(
+                    sibling_tasks, worker_events = self._release_job_leased_chunks(
                         session,
                         job.id,
                         exclude_chunk_id=chunk.id,
                     )
                     tasks_to_cancel.extend(sibling_tasks)
+                    pending_events.extend(worker_events)
+
+                if job is not None:
+                    affected_jobs[job.id] = affected_jobs.get(job.id, False) or job_failed
 
                 reaped += 1
+
+            session.flush()
+            for affected_job_id, did_fail in affected_jobs.items():
+                snapshot = build_job_progress_snapshot(session, affected_job_id)
+                if snapshot is None:
+                    continue
+                if did_fail:
+                    pending_events.append(("job.failed", snapshot.to_failed_payload()))
+                else:
+                    pending_events.append(("job.progress", snapshot.to_progress_payload()))
 
             session.commit()
 
         self._cancel_in_flight_tasks(tasks_to_cancel)
+        self._publish_events(pending_events)
 
         return reaped
 
@@ -628,6 +686,7 @@ class HybridDispatcher:
     def _find_ready_assemblies(self) -> list[PendingAssembly]:
         now = datetime.now(UTC)
         ready: list[PendingAssembly] = []
+        pending_events: list[tuple[str, dict[str, object]]] = []
 
         with self._session_factory() as session:
             active_jobs = list(
@@ -657,6 +716,11 @@ class HybridDispatcher:
                     job.completed_at = now
                     job.updated_at = now
                     mutated = True
+                    session.flush()
+                    snapshot = build_job_progress_snapshot(session, job.id)
+                    if snapshot is not None:
+                        pending_events.append(("job.progress", snapshot.to_progress_payload()))
+                        pending_events.append(("job.completed", snapshot.to_completed_payload()))
                     continue
 
                 for chapter in chapters:
@@ -687,6 +751,12 @@ class HybridDispatcher:
                             job.status = "assembling"
                             job.updated_at = now
                             mutated = True
+                            session.flush()
+                            snapshot = build_job_progress_snapshot(session, job.id)
+                            if snapshot is not None:
+                                pending_events.append(
+                                    ("job.progress", snapshot.to_progress_payload())
+                                )
                         ready.append(
                             PendingAssembly(
                                 job_id=job.id,
@@ -702,6 +772,7 @@ class HybridDispatcher:
             if mutated:
                 session.commit()
 
+        self._publish_events(pending_events)
         return ready
 
     def _lease_available_chunks(self) -> list[LeasedChunk]:
@@ -1011,7 +1082,16 @@ class HybridDispatcher:
             .where(Chapter.id == chapter_id, Chapter.status == "pending")
             .values(status="processing")
         )
+        session.flush()
+        pending_events: list[tuple[str, dict[str, object]]] = []
+        worker = session.get(Worker, worker_id)
+        if worker is not None:
+            pending_events.append(self._worker_updated_event(worker))
+        snapshot = build_job_progress_snapshot(session, job.id)
+        if snapshot is not None:
+            pending_events.append(("job.progress", snapshot.to_progress_payload()))
         session.commit()
+        self._publish_events(pending_events)
         return True
 
     async def _execute_leased_chunk(self, leased: LeasedChunk) -> None:
@@ -1025,6 +1105,7 @@ class HybridDispatcher:
                 speed=leased.speed,
             )
         except asyncio.CancelledError:
+            worker_events: list[tuple[str, dict[str, object]]] = []
             with self._session_factory() as session:
                 other_lease = session.scalar(
                     select(Chunk.id)
@@ -1035,7 +1116,9 @@ class HybridDispatcher:
                     worker = session.get(Worker, leased.worker_id)
                     if worker is not None and worker.status == "busy":
                         worker.status = "online"
+                        worker_events.append(self._worker_updated_event(worker))
                         session.commit()
+            self._publish_events(worker_events)
             raise
         except WorkerSynthesisError as exc:
             self._handle_chunk_failure(
@@ -1090,6 +1173,7 @@ class HybridDispatcher:
         wav_bytes: bytes,
     ) -> tuple[bool, list[Path]]:
         now = datetime.now(UTC)
+        pending_events: list[tuple[str, dict[str, object]]] = []
         with self._session_factory() as session:
             chunk = session.get(Chunk, chunk_id)
             chapter = session.get(Chapter, chapter_id)
@@ -1098,6 +1182,7 @@ class HybridDispatcher:
 
             if worker is not None and worker.status == "busy":
                 worker.status = "online"
+                pending_events.append(self._worker_updated_event(worker))
 
             # Fencing check: ignore stale completions after cancel, failure, or lease reap.
             if (
@@ -1109,6 +1194,7 @@ class HybridDispatcher:
                 or chunk.worker_id != worker_id
             ):
                 session.commit()
+                self._publish_events(pending_events)
                 return False, []
 
             wav_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1149,8 +1235,14 @@ class HybridDispatcher:
                     self._data_dir / c.wav_path for c in chapter_chunks if c.wav_path is not None
                 ]
 
+            session.flush()
+            snapshot = build_job_progress_snapshot(session, job_id)
+            if snapshot is not None:
+                pending_events.append(("job.progress", snapshot.to_progress_payload()))
             session.commit()
-            return chapter_ready, ordered_wavs
+
+        self._publish_events(pending_events)
+        return chapter_ready, ordered_wavs
 
     async def _run_assembly(self, assembly: PendingAssembly) -> None:
         lock = self._get_chapter_lock(assembly.chapter_id)
@@ -1184,6 +1276,7 @@ class HybridDispatcher:
             except AssemblyError as exc:
                 now = datetime.now(UTC)
                 tasks_to_cancel: list[tuple[str, str]] = []
+                pending_events: list[tuple[str, dict[str, object]]] = []
                 with self._session_factory() as session:
                     chapter = session.get(Chapter, assembly.chapter_id)
                     job = session.get(Job, assembly.job_id)
@@ -1195,14 +1288,23 @@ class HybridDispatcher:
                             f"Chapter {assembly.chapter_index} assembly failed: {exc}"
                         )
                         job.updated_at = now
-                        tasks_to_cancel = self._release_job_leased_chunks(session, job.id)
+                        tasks_to_cancel, worker_events = self._release_job_leased_chunks(
+                            session, job.id
+                        )
+                        pending_events.extend(worker_events)
+                        session.flush()
+                        snapshot = build_job_progress_snapshot(session, job.id)
+                        if snapshot is not None:
+                            pending_events.append(("job.failed", snapshot.to_failed_payload()))
                     session.commit()
                 self._cancel_in_flight_tasks(tasks_to_cancel)
+                self._publish_events(pending_events)
                 return
 
             rel_flac_path = str(flac_path.relative_to(self._data_dir))
             now = datetime.now(UTC)
             all_done = False
+            pending_events = []
 
             with self._session_factory() as session:
                 chapter = session.get(Chapter, assembly.chapter_id)
@@ -1235,7 +1337,16 @@ class HybridDispatcher:
                     elif job.status == "assembling":
                         job.status = "processing"
 
+                session.flush()
+                snapshot = build_job_progress_snapshot(session, job.id)
+                if snapshot is not None:
+                    pending_events.append(("job.progress", snapshot.to_progress_payload()))
+                    if all_done:
+                        pending_events.append(("job.completed", snapshot.to_completed_payload()))
+
                 session.commit()
+
+            self._publish_events(pending_events)
 
             if all_done:
                 work_job_dir = self._data_dir / "work" / assembly.job_id
@@ -1255,6 +1366,7 @@ class HybridDispatcher:
     ) -> None:
         now = datetime.now(UTC)
         tasks_to_cancel: list[tuple[str, str]] = []
+        pending_events: list[tuple[str, dict[str, object]]] = []
         with self._session_factory() as session:
             chunk = session.get(Chunk, chunk_id)
             chapter = session.get(Chapter, chapter_id)
@@ -1272,6 +1384,7 @@ class HybridDispatcher:
                 return
 
             if worker is not None:
+                prev_worker_status = worker.status
                 if error.transport_error:
                     worker.status = "offline"
                 elif error.status_code == 503:
@@ -1280,34 +1393,47 @@ class HybridDispatcher:
                     pass
                 elif worker.status == "busy":
                     worker.status = "online"
+                if worker.status != prev_worker_status:
+                    pending_events.append(self._worker_updated_event(worker))
 
             chunk.retry_count += 1
             chunk.leased_at = None
             chunk.lease_expires_at = None
 
+            job_failed = False
             if not error.retryable or chunk.retry_count >= self._max_retries:
                 chunk.status = "failed"
                 if chapter is not None:
                     chapter.status = "failed"
                 job.status = "failed"
+                job_failed = True
                 ch_num = chapter.chapter_index if chapter is not None else "?"
                 job.error_message = (
                     f"Chunk {chunk.chunk_index} in chapter {ch_num} failed after "
                     f"{chunk.retry_count} attempts: {error}"
                 )
-                tasks_to_cancel = self._release_job_leased_chunks(
+                tasks_to_cancel, worker_events = self._release_job_leased_chunks(
                     session,
                     job.id,
                     exclude_chunk_id=chunk.id,
                 )
+                pending_events.extend(worker_events)
             else:
                 chunk.status = "pending"
                 chunk.worker_id = None
 
             job.updated_at = now
+            session.flush()
+            snapshot = build_job_progress_snapshot(session, job.id)
+            if snapshot is not None:
+                if job_failed:
+                    pending_events.append(("job.failed", snapshot.to_failed_payload()))
+                else:
+                    pending_events.append(("job.progress", snapshot.to_progress_payload()))
             session.commit()
 
         self._cancel_in_flight_tasks(tasks_to_cancel)
+        self._publish_events(pending_events)
 
 
 # Backward-compatible alias for existing imports
