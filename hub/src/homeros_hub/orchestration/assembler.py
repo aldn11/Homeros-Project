@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 class AssemblyError(RuntimeError):
-    """Raised when ffmpeg chapter assembly or WAV export fails."""
+    """Raised when ffmpeg chapter assembly fails."""
 
 
 def _escape_concat_path(path: Path) -> str:
@@ -118,59 +118,6 @@ def _assemble_chapter_sync(
     return duration_seconds
 
 
-def _export_chapters_to_wav_sync(
-    chapter_flac_paths: list[Path],
-    output_wav_path: Path,
-) -> Path:
-    if not chapter_flac_paths:
-        raise AssemblyError("Cannot export WAV from zero chapter FLAC files.")
-
-    missing = [str(path) for path in chapter_flac_paths if not path.exists()]
-    if missing:
-        raise AssemblyError(f"Missing chapter FLAC files for export: {', '.join(missing)}")
-
-    output_wav_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        suffix=".txt",
-        prefix="homeros_wav_export_",
-        delete=False,
-        encoding="utf-8",
-    ) as tmp:
-        concat_list_path = Path(tmp.name)
-
-    try:
-        _write_concat_list(chapter_flac_paths, concat_list_path)
-        _run_subprocess(
-            [
-                "ffmpeg",
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(concat_list_path),
-                "-c:a",
-                "pcm_s16le",
-                "-ar",
-                "24000",
-                "-ac",
-                "1",
-                str(output_wav_path),
-            ]
-        )
-
-        if not output_wav_path.exists() or output_wav_path.stat().st_size == 0:
-            raise AssemblyError(f"Exported WAV file is missing or empty: {output_wav_path}")
-    finally:
-        concat_list_path.unlink(missing_ok=True)
-
-    return output_wav_path
-
-
 async def assemble_chapter(
     *,
     chunk_wav_paths: list[Path],
@@ -182,16 +129,4 @@ async def assemble_chapter(
         chunk_wav_paths,
         output_flac_path,
         cleanup_dir,
-    )
-
-
-async def export_chapters_to_wav(
-    *,
-    chapter_flac_paths: list[Path],
-    output_wav_path: Path,
-) -> Path:
-    return await asyncio.to_thread(
-        _export_chapters_to_wav_sync,
-        chapter_flac_paths,
-        output_wav_path,
     )

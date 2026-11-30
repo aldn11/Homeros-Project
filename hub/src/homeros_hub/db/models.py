@@ -3,7 +3,16 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from homeros_hub.db.engine import Base
@@ -95,6 +104,10 @@ class Job(Base):
         back_populates="job",
         cascade="all, delete-orphan",
     )
+    exports: Mapped[list[Export]] = relationship(
+        back_populates="job",
+        cascade="all, delete-orphan",
+    )
 
 
 class Chapter(Base):
@@ -153,3 +166,21 @@ class Chunk(Base):
 
     job: Mapped[Job] = relationship(back_populates="chunks")
     chapter: Mapped[Chapter] = relationship(back_populates="chunks")
+
+
+class Export(Base):
+    __tablename__ = "exports"
+    __table_args__ = (UniqueConstraint("job_id", "format", name="uq_exports_job_id_format"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    job_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    format: Mapped[str] = mapped_column(String(16), nullable=False)
+    file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+
+    job: Mapped[Job] = relationship(back_populates="exports")

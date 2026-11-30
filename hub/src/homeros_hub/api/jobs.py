@@ -7,7 +7,17 @@ from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -452,3 +462,21 @@ def retry_job(job_id: str, request: Request) -> JobDetailRead:
         ) from exc
 
     return get_job(job_id, request)
+
+
+@router.delete("/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_job(job_id: str, request: Request) -> Response:
+    dispatcher: HybridDispatcher = request.app.state.dispatcher
+    try:
+        await dispatcher.delete_job(job_id)
+    except JobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    transcoder = getattr(request.app.state, "transcoder", None)
+    if transcoder is not None:
+        transcoder.clear_locks_for_job(job_id)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

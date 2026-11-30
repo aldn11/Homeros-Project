@@ -176,11 +176,12 @@ describe("ActiveQueuePage", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole("link", { name: "Download .WAV" })).toHaveAttribute(
-        "href",
-        "/api/v1/jobs/job-1/export?format=wav"
-      );
+      expect(screen.getByRole("button", { name: /Download/i })).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole("button", { name: /Download/i }));
+    expect(screen.getByRole("menuitem", { name: /\.mp3/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /\.m4b \(Chapters\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /\.wav/i })).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 

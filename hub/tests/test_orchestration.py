@@ -10,7 +10,7 @@ from pathlib import Path
 
 from homeros_hub.db.engine import Base, create_db_engine, create_session_factory
 from homeros_hub.db.models import Chapter, Chunk, Job, Worker
-from homeros_hub.orchestration.assembler import assemble_chapter, export_chapters_to_wav
+from homeros_hub.orchestration.assembler import assemble_chapter
 from homeros_hub.orchestration.dispatcher import DedicatedDispatcher
 from homeros_hub.workers.client import SynthesisResponse
 
@@ -31,7 +31,7 @@ def _make_sine_wav(duration_seconds: float = 0.25, freq_hz: float = 440.0) -> by
     return buf.getvalue()
 
 
-def test_assembler_concats_chunks_into_flac_cleans_up_and_exports_wav(tmp_path: Path) -> None:
+def test_assembler_concats_chunks_into_flac_and_cleans_up(tmp_path: Path) -> None:
     work_ch_dir = tmp_path / "work" / "job1" / "ch_001"
     work_ch_dir.mkdir(parents=True)
     wav_1 = work_ch_dir / "chunk_0000.wav"
@@ -52,16 +52,6 @@ def test_assembler_concats_chunks_into_flac_cleans_up_and_exports_wav(tmp_path: 
     assert flac_path.stat().st_size > 0
     assert 0.4 <= duration <= 0.65
     assert not work_ch_dir.exists()
-
-    export_wav = tmp_path / "library" / "books" / "demo_12345678" / "exports" / "demo.wav"
-    asyncio.run(export_chapters_to_wav(chapter_flac_paths=[flac_path], output_wav_path=export_wav))
-
-    assert export_wav.exists()
-    with wave.open(str(export_wav), "rb") as wf:
-        assert wf.getnchannels() == 1
-        assert wf.getsampwidth() == 2
-        assert wf.getframerate() == 24000
-        assert wf.getnframes() > 0
 
 
 def test_dedicated_dispatcher_auto_binds_first_matching_worker_and_completes_job(

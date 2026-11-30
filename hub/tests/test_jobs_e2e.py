@@ -125,9 +125,9 @@ def test_end_to_end_markdown_to_flac_and_wav_download(tmp_path: Path) -> None:
                 assert wf.getframerate() == 24000
                 assert wf.getnframes() > 0
 
-            # Non-WAV format is rejected in T-04
-            mp3_res = client.get(f"/api/v1/jobs/{job_id}/export?format=mp3")
-            assert mp3_res.status_code == 422
+            # Unsupported format is rejected with 422
+            bad_res = client.get(f"/api/v1/jobs/{job_id}/export?format=ogg")
+            assert bad_res.status_code == 422
     finally:
         app.state.engine.dispose()
 

@@ -7,7 +7,8 @@ import {
   type JobProgressEvent,
   type SseConnectionState,
 } from "../api/events";
-import { cancelJob, fetchJobs, getWavExportUrl, retryJob, type JobRecord } from "../api/jobs";
+import { cancelJob, fetchJobs, retryJob, type JobRecord } from "../api/jobs";
+import { ExportDownloadMenu } from "../components/ExportDownloadMenu";
 
 const QUEUE_VISIBLE_STATUSES = new Set(["queued", "processing", "assembling", "failed"]);
 const CANCELLABLE_STATUSES = new Set(["queued", "processing", "assembling"]);
@@ -452,13 +453,11 @@ export function ActiveQueuePage() {
                     )}
 
                     {isCompleted && (
-                      <a
-                        href={getWavExportUrl(job.id)}
-                        download={`${job.slug}.wav`}
-                        className="border border-ink bg-terracotta px-3.5 py-1.5 font-mono text-xs font-semibold text-parchment shadow-editorial-sm transition hover:bg-terracotta-dark"
-                      >
-                        Download .WAV
-                      </a>
+                      <ExportDownloadMenu
+                        jobId={job.id}
+                        jobSlug={job.slug}
+                        onError={(message) => setError(message)}
+                      />
                     )}
                   </div>
                 </div>

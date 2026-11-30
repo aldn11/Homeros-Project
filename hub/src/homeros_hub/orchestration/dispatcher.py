@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -160,6 +161,8 @@ class HybridDispatcher:
 
         self._in_flight_tasks: set[asyncio.Task[None]] = set()
         self._in_flight_by_chunk: dict[str, tuple[str, asyncio.Task[None]]] = {}
+        self._in_flight_chunks_by_job: dict[str, set[asyncio.Task[None]]] = {}
+        self._in_flight_assemblies_by_job: dict[str, set[asyncio.Task[None]]] = {}
         self._in_flight_worker_ids: set[str] = set()
         self._assembling_chapters: set[str] = set()
         self._chapter_assembly_locks: dict[str, asyncio.Lock] = {}
@@ -208,9 +211,25 @@ class HybridDispatcher:
 
         self._in_flight_tasks.clear()
         self._in_flight_by_chunk.clear()
+        self._in_flight_chunks_by_job.clear()
+        self._in_flight_assemblies_by_job.clear()
         self._in_flight_worker_ids.clear()
         self._assembling_chapters.clear()
         self._chapter_assembly_locks.clear()
+
+    @staticmethod
+    def _cancel_task_threadsafe(task: asyncio.Task[None]) -> None:
+        if task.done():
+            return
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        task_loop = task.get_loop()
+        if running_loop is task_loop:
+            task.cancel()
+        elif not task_loop.is_closed():
+            task_loop.call_soon_threadsafe(task.cancel)
 
     def _cancel_in_flight_tasks(self, tasks_to_cancel: list[tuple[str, str]]) -> None:
         for chunk_id, expected_worker_id in tasks_to_cancel:
@@ -218,7 +237,7 @@ class HybridDispatcher:
             if entry is not None:
                 in_flight_worker_id, task = entry
                 if in_flight_worker_id == expected_worker_id and not task.done():
-                    task.cancel()
+                    self._cancel_task_threadsafe(task)
 
     def _publish_events(self, events: list[tuple[str, dict[str, object]]]) -> None:
         if self._event_broadcaster is None:
@@ -410,6 +429,74 @@ class HybridDispatcher:
 
         self._publish_events(pending_events)
         self.notify()
+
+    def _safe_remove_dir(self, path: Path) -> None:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(self._data_dir) or resolved == self._data_dir:
+            return
+        if resolved.is_dir():
+            shutil.rmtree(resolved, ignore_errors=True)
+        elif resolved.exists():
+            resolved.unlink(missing_ok=True)
+
+    async def delete_job(self, job_id: str) -> None:
+        tasks_to_cancel: list[tuple[str, str]] = []
+        pending_events: list[tuple[str, dict[str, object]]] = []
+        paths_to_remove: list[Path] = []
+
+        with self._session_factory() as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                raise JobNotFoundError(f"Job {job_id!r} not found.")
+
+            tasks_to_cancel, worker_events = self._release_job_leased_chunks(session, job.id)
+            pending_events.extend(worker_events)
+
+            paths_to_remove = [
+                self._data_dir / "uploads" / job.id,
+                self._data_dir / "work" / job.id,
+                self._data_dir / "library" / job.category / f"{job.slug}_{job.id[:8]}",
+            ]
+
+            session.delete(job)
+            session.commit()
+
+        active_tasks: set[asyncio.Task[None]] = set()
+        cancelled_worker_ids: set[str] = set()
+
+        for chunk_id, expected_worker_id in tasks_to_cancel:
+            cancelled_worker_ids.add(expected_worker_id)
+            entry = self._in_flight_by_chunk.get(chunk_id)
+            if entry is not None:
+                in_flight_worker_id, task = entry
+                if in_flight_worker_id == expected_worker_id and not task.done():
+                    active_tasks.add(task)
+
+        for task in list(self._in_flight_chunks_by_job.get(job_id, ())):
+            if not task.done():
+                active_tasks.add(task)
+
+        for task in list(self._in_flight_assemblies_by_job.get(job_id, ())):
+            if not task.done():
+                active_tasks.add(task)
+
+        for task in active_tasks:
+            self._cancel_task_threadsafe(task)
+
+        if active_tasks:
+            await asyncio.gather(*active_tasks, return_exceptions=True)
+
+        if cancelled_worker_ids:
+            with self._session_factory() as session:
+                restored_events = self._release_idle_workers(session, cancelled_worker_ids)
+                if restored_events:
+                    session.commit()
+                    pending_events.extend(restored_events)
+
+        self._publish_events(pending_events)
+
+        for target_path in paths_to_remove:
+            self._safe_remove_dir(target_path)
 
     def recover_on_startup(self) -> dict[str, int]:
         """Reset stale leases and reconcile unfinished jobs on Hub boot."""
@@ -631,6 +718,7 @@ class HybridDispatcher:
         task = asyncio.create_task(self._execute_leased_chunk(leased))
         self._in_flight_tasks.add(task)
         self._in_flight_by_chunk[leased.chunk_id] = (leased.worker_id, task)
+        self._in_flight_chunks_by_job.setdefault(leased.job_id, set()).add(task)
 
         def _on_done(done_task: asyncio.Task[None]) -> None:
             self._in_flight_tasks.discard(done_task)
@@ -638,6 +726,11 @@ class HybridDispatcher:
             current = self._in_flight_by_chunk.get(leased.chunk_id)
             if current is not None and current[1] is done_task:
                 self._in_flight_by_chunk.pop(leased.chunk_id, None)
+            job_tasks = self._in_flight_chunks_by_job.get(leased.job_id)
+            if job_tasks is not None:
+                job_tasks.discard(done_task)
+                if not job_tasks:
+                    self._in_flight_chunks_by_job.pop(leased.job_id, None)
             if not self._stop_event.is_set():
                 self.notify()
 
@@ -647,10 +740,16 @@ class HybridDispatcher:
         self._assembling_chapters.add(assembly.chapter_id)
         task = asyncio.create_task(self._run_assembly(assembly))
         self._in_flight_tasks.add(task)
+        self._in_flight_assemblies_by_job.setdefault(assembly.job_id, set()).add(task)
 
         def _on_done(done_task: asyncio.Task[None]) -> None:
             self._in_flight_tasks.discard(done_task)
             self._assembling_chapters.discard(assembly.chapter_id)
+            job_tasks = self._in_flight_assemblies_by_job.get(assembly.job_id)
+            if job_tasks is not None:
+                job_tasks.discard(done_task)
+                if not job_tasks:
+                    self._in_flight_assemblies_by_job.pop(assembly.job_id, None)
             if not self._stop_event.is_set():
                 self.notify()
 

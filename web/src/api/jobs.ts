@@ -44,6 +44,7 @@ export interface JobRecord {
 
 export type PdfExtractionMode = "standard" | "academic";
 export type ExecutionMode = "dedicated" | "distributed";
+export type ExportFormat = "mp3" | "m4b" | "wav";
 
 export interface CreateJobPayload {
   file: File;
@@ -126,6 +127,31 @@ export async function retryJob(jobId: string): Promise<JobRecord> {
   return (await response.json()) as JobRecord;
 }
 
-export function getWavExportUrl(jobId: string): string {
-  return `/api/v1/jobs/${encodeURIComponent(jobId)}/export?format=wav`;
+export async function deleteJob(jobId: string): Promise<void> {
+  const response = await fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to delete job (${response.status})`));
+  }
+}
+
+export async function downloadJobExport(
+  jobId: string,
+  format: ExportFormat,
+  fallbackFilename: string
+): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch(
+    `/api/v1/jobs/${encodeURIComponent(jobId)}/export?format=${encodeURIComponent(format)}`
+  );
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(response, `Failed to export .${format} (${response.status})`)
+    );
+  }
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1]?.trim() || fallbackFilename;
+  const blob = await response.blob();
+  return { blob, filename };
 }

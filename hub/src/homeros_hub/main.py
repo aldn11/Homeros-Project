@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -16,6 +15,7 @@ from homeros_hub.api.workers import router as workers_router
 from homeros_hub.config import HubSettings
 from homeros_hub.db import models as _models  # noqa: F401
 from homeros_hub.db.engine import Base, create_db_engine, create_session_factory
+from homeros_hub.export.transcoder import Transcoder
 from homeros_hub.orchestration.dispatcher import HybridDispatcher
 from homeros_hub.workers.client import WorkerClient
 from homeros_hub.workers.local_runner import LocalWorkerRunner
@@ -54,6 +54,10 @@ def create_app(
         max_retries=resolved_settings.chunk_max_retries,
         event_broadcaster=event_broadcaster,
     )
+    transcoder = Transcoder(
+        session_factory=session_factory,
+        data_dir=resolved_settings.data_dir,
+    )
     runner = local_worker_runner
     if runner is None and resolved_settings.local_worker_enabled:
         runner = LocalWorkerRunner(
@@ -90,8 +94,8 @@ def create_app(
     app.state.event_broadcaster = event_broadcaster
     app.state.worker_monitor = monitor
     app.state.dispatcher = dispatcher
+    app.state.transcoder = transcoder
     app.state.local_worker_runner = runner
-    app.state.export_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     app.add_middleware(
         CORSMiddleware,
