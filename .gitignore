@@ -1,3 +1,26 @@
-.venv
-glossary.md
-adr.md
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Node / Web
+web/node_modules/
+web/dist/
+
+# Runtime data & models
+data/
+models/
+
+# Local agent workflow & planning artifacts (not published)
+GLOSSARY.md
+SPEC.md
+TICKETS.md
+AGENTS.md
+CODING_STANDARDS.md
+ADR.md
