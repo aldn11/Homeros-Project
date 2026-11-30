@@ -19,7 +19,7 @@ services:
       HOMEROS_PORT: "8000"
       HOMEROS_DATA_DIR: "/app/data"
       HOMEROS_WEB_DIST_DIR: "/app/web/dist"
-      HOMEROS_LOCAL_WORKER_ENABLED: "${HOMEROS_LOCAL_WORKER_ENABLED:-true}"
+      HOMEROS_LOCAL_WORKER_ENABLED: "${HOMEROS_LOCAL_WORKER_ENABLED:-false}"
       HOMEROS_LOCAL_WORKER_ENGINE: "${HOMEROS_LOCAL_WORKER_ENGINE:-kokoro-onnx}"
     volumes:
       - ./data:/app/data
