@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from homeros_hub.api.events import EventBroadcaster
 from homeros_hub.api.events import router as events_router
@@ -121,7 +126,39 @@ def create_app(
             "database": "ok",
         }
 
+    _mount_spa(app, resolved_settings.web_dist_dir)
+
     return app
+
+
+def _mount_spa(app: FastAPI, web_dist_dir: Path | None) -> None:
+    if web_dist_dir is None:
+        return
+
+    dist_dir = web_dist_dir.resolve()
+    index_html = dist_dir / "index.html"
+    if not index_html.is_file():
+        return
+
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")
+
+    async def spa_404_handler(request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, StarletteHTTPException)
+        normalized = request.url.path.strip("/")
+        top_segment = normalized.split("/", 1)[0] if normalized else ""
+
+        if request.method in {"GET", "HEAD"} and top_segment not in {"api", "assets"}:
+            if normalized:
+                candidate = (dist_dir / normalized).resolve()
+                if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(index_html)
+
+        return await http_exception_handler(request, exc)
+
+    app.add_exception_handler(404, spa_404_handler)
 
 
 app = create_app()

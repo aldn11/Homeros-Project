@@ -13,6 +13,7 @@ class HubSettings(BaseSettings):
     port: int = 8000
     data_dir: Path = Field(default=Path("./data"))
     database_url: str | None = None
+    web_dist_dir: Path | None = Field(default=Path("./web/dist"))
     cors_origins: list[str] = Field(
         default_factory=lambda: [
             "http://localhost:5173",

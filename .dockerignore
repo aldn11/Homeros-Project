@@ -1,0 +1,30 @@
+.git
+.gitignore
+.venv
+.env
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+dist
+build
+
+# Node / Web
+node_modules
+web/node_modules
+web/dist
+
+# Runtime data & model weights (mounted via volumes)
+data/
+models/
+
+# Local planning & agent workflow docs
+SPEC.md
+ADR.md
+GLOSSARY.md
+TICKETS.md
+AGENTS.md
+CODING_STANDARDS.md

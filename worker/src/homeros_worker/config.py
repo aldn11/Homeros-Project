@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,3 +49,19 @@ class WorkerSettings(BaseSettings):
             "ESPEAK_DATA_PATH",
         ),
     )
+
+    @field_validator(
+        "model_path",
+        "voices_bin_path",
+        "voices_dir",
+        "omp_num_threads",
+        "onnxruntime_num_threads",
+        "espeak_library_path",
+        "espeak_data_path",
+        mode="before",
+    )
+    @classmethod
+    def _empty_str_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value

@@ -16,6 +16,7 @@ web/dist/
 # Runtime data & models
 data/
 models/
+.env
 
 # Local agent workflow & planning artifacts (not published)
 GLOSSARY.md

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect, text
@@ -124,3 +125,29 @@ def test_alembic_schema_matches_orm_metadata(tmp_path: Path) -> None:
     finally:
         alembic_engine.dispose()
         orm_engine.dispose()
+
+
+def test_alembic_uses_homeros_data_dir_when_sqlalchemy_url_unset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub_root = Path(__file__).resolve().parents[1]
+    custom_data_dir = tmp_path / "custom_data"
+    custom_data_dir.mkdir()
+    monkeypatch.setenv("HOMEROS_DATA_DIR", str(custom_data_dir))
+    monkeypatch.delenv("HOMEROS_DATABASE_URL", raising=False)
+
+    alembic_cfg = Config(str(hub_root / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(hub_root / "migrations"))
+
+    command.upgrade(alembic_cfg, "head")
+
+    expected_db = custom_data_dir / "homeros.db"
+    assert expected_db.is_file()
+
+    engine = create_db_engine(f"sqlite:///{expected_db}")
+    try:
+        tables = set(inspect(engine).get_table_names())
+        assert {"workers", "jobs", "chapters", "chunks", "exports"}.issubset(tables)
+    finally:
+        engine.dispose()
